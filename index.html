@@ -119,6 +119,15 @@ input::placeholder { color: var(--muted); opacity: 0.8; }
 .msg { font-size: 13px; color: var(--muted); min-height: 1.4em; }
 .msg.err { color: var(--warn); }
 
+.wallets { list-style: none; margin: 0; padding: 0; }
+.wal { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding-block: 8px; border-bottom: 1px solid var(--line); }
+.wal:last-child { border-bottom: 0; }
+.wal .bal { text-align: right; white-space: nowrap; }
+.wal .bal.neg { color: var(--warn); }
+.wallets input.wn { background: transparent; border-color: transparent; min-height: 34px; padding: 4px 8px; margin-left: -9px; width: calc(100% + 9px); }
+.wallets input.wn:hover, .wallets input.wn:focus { background: var(--surface); border-color: var(--line); }
+.rm.confirm { color: var(--warn); }
+#walForm { margin-bottom: 12px; }
 .budgets { display: flex; flex-direction: column; gap: 22px; }
 .b-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .b-name { font-weight: 500; }
@@ -196,6 +205,25 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
     </div>
   </section>
 
+  <section aria-labelledby="walTitle">
+    <div class="list-head">
+      <h2 id="walTitle">Wallets</h2>
+      <button class="link-btn" id="addWalBtn" type="button">Add wallet</button>
+    </div>
+    <form id="walForm" hidden novalidate>
+      <div class="grid">
+        <label class="field"><span>Wallet name</span><input type="text" id="walName" maxlength="24" autocomplete="off" placeholder="Cash, Bank, MoMo"></label>
+        <label class="field"><span id="walBalLabel">Balance available now</span><input type="text" id="walBal" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+      </div>
+      <div class="actions">
+        <button class="btn" type="submit">Save wallet</button>
+        <button class="link-btn" id="walCancel" type="button">Cancel</button>
+      </div>
+    </form>
+    <ul class="wallets" id="wallets"></ul>
+    <p class="msg" id="walMsg" role="status" aria-live="polite"></p>
+  </section>
+
   <section aria-labelledby="addTitle">
     <h2 id="addTitle">New entry</h2>
     <p class="notice" id="exampleBar" hidden>
@@ -218,7 +246,10 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
         <label class="field" id="catField"><span>Category</span><select id="cat"></select></label>
         <label class="field"><span>Date</span><input type="date" id="date"></label>
       </div>
-      <label class="field" style="margin-bottom: 16px"><span>Note (optional)</span><input type="text" id="note" maxlength="80" autocomplete="off" placeholder="What was it for?"></label>
+      <div class="grid" style="margin-bottom: 16px">
+        <label class="field"><span>Wallet</span><select id="wallet"></select></label>
+        <label class="field"><span>Note (optional)</span><input type="text" id="note" maxlength="80" autocomplete="off" placeholder="What was it for?"></label>
+      </div>
       <div class="actions">
         <button class="btn" type="submit">Add entry</button>
         <span class="msg" id="msg" role="status" aria-live="polite"></span>
@@ -256,6 +287,7 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
   var INC = ['Salary', 'Freelance', 'Other income'];
   var DEF_LIMITS = { Housing: 6000000, Food: 4000000, Transport: 1500000, Health: 1000000, Leisure: 2000000, Other: 1000000 };
   var LOCALE = { VND: 'vi-VN', USD: 'en-US', EUR: 'de-DE' };
+  var SEP = { VND: { g: '.', d: '' }, USD: { g: ',', d: '.' }, EUR: { g: '.', d: ',' } };
 
   function pad(n) { return String(n).padStart(2, '0'); }
   function ds(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -296,6 +328,7 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
     ];
     return {
       currency: 'VND',
+      wallets: [{ id: 'main', name: 'Main' }],
       budgets: Object.assign({}, DEF_LIMITS),
       tx: ex.map(function (e) {
         return { id: newId(), date: daysAgo(e[0]), type: e[1], cat: e[2], amount: e[3], note: e[4], ex: true };
@@ -307,7 +340,10 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
       var r = localStorage.getItem(KEY);
       if (r) {
         var s = JSON.parse(r);
-        if (s && Array.isArray(s.tx) && s.budgets && LOCALE[s.currency]) return s;
+        if (s && Array.isArray(s.tx) && s.budgets && LOCALE[s.currency]) {
+          if (!Array.isArray(s.wallets) || !s.wallets.length) s.wallets = [{ id: 'main', name: 'Main' }];
+          return s;
+        }
       }
     } catch (e) {}
     return seed();
@@ -333,10 +369,49 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
   function parseAmount(s) {
     s = String(s).trim();
     if (state.currency === 'VND') s = s.replace(/[^\d]/g, '');
+    else if (state.currency === 'EUR') s = s.replace(/\./g, '').replace(',', '.').replace(/[^\d.]/g, '');
     else s = s.replace(/,/g, '').replace(/[^\d.]/g, '');
     var v = parseFloat(s);
     return isFinite(v) ? v : NaN;
   }
+  function liveFormat(el) {
+    var sep = SEP[state.currency];
+    var val = el.value;
+    var pos = el.selectionStart == null ? val.length : el.selectionStart;
+    function sig(ch) { return /\d/.test(ch) || (sep.d !== '' && ch === sep.d); }
+    var before = 0;
+    var clean = '';
+    var seenDec = false;
+    for (var i = 0; i < val.length; i++) {
+      var ch = val.charAt(i);
+      var keep = false;
+      if (/\d/.test(ch)) keep = true;
+      else if (sep.d !== '' && ch === sep.d && !seenDec) { keep = true; seenDec = true; }
+      if (keep) { clean += ch; if (i < pos) before++; }
+    }
+    if (!clean) { el.value = ''; return; }
+    var ip = clean;
+    var dp = '';
+    if (seenDec) {
+      var k = clean.indexOf(sep.d);
+      ip = clean.slice(0, k);
+      dp = clean.slice(k + 1, k + 3);
+    }
+    ip = ip.replace(/^0+(?=\d)/, '');
+    if (!ip) { ip = '0'; before++; }
+    var out = ip.replace(/\B(?=(\d{3})+(?!\d))/g, sep.g) + (seenDec ? sep.d + dp : '');
+    var np = 0;
+    var cnt = 0;
+    while (np < out.length && cnt < before) { if (sig(out.charAt(np))) cnt++; np++; }
+    el.value = out;
+    try { el.setSelectionRange(np, np); } catch (err) {}
+  }
+  function updateCurLabels() {
+    var code = ' (' + state.currency + ')';
+    $('amtLabel').textContent = (entryType === 'balance' ? 'Balance available now' : 'Amount') + code;
+    $('walBalLabel').textContent = 'Balance available now' + code;
+  }
+
   function monthLabel(m) {
     var p = m.split('-');
     return new Date(+p[0], +p[1] - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
@@ -356,9 +431,14 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
   }
 
   function signed(t) { return t.type === 'expense' ? -t.amount : t.amount; }
-  function totalBalance() {
+  function walletOf(t) { return t.wallet || 'main'; }
+  function walletName(id) {
+    var w = state.wallets.filter(function (x) { return x.id === id; })[0];
+    return w ? w.name : 'Main';
+  }
+  function totalBalance(wid) {
     var n = 0;
-    state.tx.forEach(function (t) { n += signed(t); });
+    state.tx.forEach(function (t) { if (!wid || walletOf(t) === wid) n += signed(t); });
     return Math.round(n * 100) / 100;
   }
 
@@ -438,13 +518,37 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
       var inc = t.type === 'income';
       var pos = inc || (t.type === 'balance' && t.amount >= 0);
       return '<li class="tx"><span class="d num">' + shortDate(t.date) + '</span>' +
-        '<span class="what"><span class="note">' + esc(t.note || t.cat) + '</span><span class="cat">' + esc(t.cat) + '</span></span>' +
+        '<span class="what"><span class="note">' + esc(t.note || t.cat) + '</span><span class="cat">' + esc(t.cat) + (state.wallets.length > 1 ? ' · ' + esc(walletName(walletOf(t))) : '') + '</span></span>' +
         '<span class="amt num ' + (inc ? 'inc' : '') + '">' + (pos ? '+' : '−') + esc(fmtMoney(Math.abs(t.amount))) + '</span>' +
         '<button class="rm" type="button" data-id="' + t.id + '" aria-label="Remove entry ' + esc(t.note || t.cat) + '">Remove</button></li>';
     }).join('');
   }
 
-  function render() { renderSummary(); renderBudgets(); renderTrend(); renderList(); }
+  var confirmWal = null;
+  function walSay(text, err) {
+    var m = $('walMsg');
+    m.className = 'msg' + (err ? ' err' : '');
+    m.textContent = text;
+  }
+  function renderWallets() {
+    var multi = state.wallets.length > 1;
+    $('wallets').innerHTML = state.wallets.map(function (w) {
+      var b = totalBalance(w.id);
+      var asking = confirmWal === w.id;
+      return '<li class="wal"><input class="wn" type="text" maxlength="24" data-id="' + esc(w.id) + '" value="' + esc(w.name) + '" aria-label="Wallet name">' +
+        '<span class="bal num' + (b < 0 ? ' neg' : '') + '">' + (b < 0 ? '−' : '') + esc(fmtMoney(Math.abs(b))) + '</span>' +
+        (multi ? '<button class="rm' + (asking ? ' confirm' : '') + '" type="button" data-id="' + esc(w.id) + '" aria-label="Remove wallet ' + esc(w.name) + '">' + (asking ? 'Confirm remove' : 'Remove') + '</button>' : '') +
+        '</li>';
+    }).join('');
+  }
+  function fillWallets() {
+    var sel = $('wallet');
+    var cur = sel.value;
+    sel.innerHTML = state.wallets.map(function (w) { return '<option value="' + esc(w.id) + '">' + esc(w.name) + '</option>'; }).join('');
+    if (state.wallets.some(function (w) { return w.id === cur; })) sel.value = cur;
+  }
+
+  function render() { confirmWal = null; renderSummary(); renderWallets(); fillWallets(); renderBudgets(); renderTrend(); renderList(); }
 
   function fillCats() {
     var list = entryType === 'income' ? INC : EXP;
@@ -456,7 +560,7 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
     $('tInc').setAttribute('aria-pressed', String(t === 'income'));
     $('tBal').setAttribute('aria-pressed', String(t === 'balance'));
     $('catField').hidden = t === 'balance';
-    $('amtLabel').textContent = t === 'balance' ? 'Balance available now' : 'Amount';
+    updateCurLabels();
     fillCats();
   }
   function say(text, err, html) {
@@ -475,7 +579,12 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
     if (viewMonth < mk(todayStr())) { viewMonth = shiftMonth(viewMonth, 1); render(); }
   });
   $('currency').addEventListener('change', function (e) {
+    var amtNum = parseAmount($('amt').value);
+    var walNum = parseAmount($('walBal').value);
     state.currency = e.target.value; save(); render();
+    $('amt').value = isFinite(amtNum) ? fmtNum(amtNum) : '';
+    $('walBal').value = isFinite(walNum) ? fmtNum(walNum) : '';
+    updateCurLabels();
   });
   $('clearEx').addEventListener('click', function () {
     state.tx = state.tx.filter(function (t) { return !t.ex; });
@@ -486,6 +595,7 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
     e.preventDefault();
     var v = parseAmount($('amt').value);
     var isBal = entryType === 'balance';
+    var wallet = $('wallet').value;
     if (isBal ? !(v >= 0) : !(v > 0)) {
       say(isBal ? 'Enter the balance you have available now.' : 'Enter an amount greater than zero.', true);
       $('amt').focus();
@@ -493,14 +603,14 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
     }
     var delta = 0;
     if (isBal) {
-      state.tx = state.tx.filter(function (t) { return !t.ex; });
-      delta = Math.round((v - totalBalance()) * 100) / 100;
+      if (wallet === 'main') state.tx = state.tx.filter(function (t) { return !t.ex; });
+      delta = Math.round((v - totalBalance(wallet)) * 100) / 100;
       if (delta === 0) { save(); render(); say('That already matches your available balance.'); return; }
     }
     var date = dateEdited && $('date').value ? $('date').value : todayStr();
     state.tx.push(isBal
-      ? { id: newId(), date: date, type: 'balance', cat: 'Balance adjustment', amount: delta, note: $('note').value.trim() || 'Balance set' }
-      : { id: newId(), date: date, type: entryType, cat: $('cat').value, amount: v, note: $('note').value.trim() });
+      ? { id: newId(), date: date, type: 'balance', wallet: wallet, cat: 'Balance adjustment', amount: delta, note: $('note').value.trim() || 'Balance set' }
+      : { id: newId(), date: date, type: entryType, wallet: wallet, cat: $('cat').value, amount: v, note: $('note').value.trim() });
     save();
     viewMonth = mk(date);
     $('q').value = '';
@@ -509,7 +619,7 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
     $('date').value = todayStr();
     dateEdited = false;
     render();
-    say(isBal ? 'Available balance set to ' + fmtMoney(v) + '.' : 'Added ' + fmtMoney(v) + ' to ' + $('cat').value + '.');
+    say(isBal ? 'Balance in ' + walletName(wallet) + ' set to ' + fmtMoney(v) + '.' : 'Added ' + fmtMoney(v) + ' to ' + $('cat').value + '.');
     $('amt').focus();
   });
 
@@ -538,7 +648,74 @@ ul.tx-list { list-style: none; margin: 0; padding: 0; }
     save(); renderBudgets();
   });
 
+  $('addWalBtn').addEventListener('click', function () {
+    var f = $('walForm');
+    f.hidden = !f.hidden;
+    if (!f.hidden) $('walName').focus();
+  });
+  $('walCancel').addEventListener('click', function () { $('walForm').hidden = true; walSay(''); });
+  $('walForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var name = $('walName').value.trim();
+    if (!name) { walSay('Give the wallet a name.', true); $('walName').focus(); return; }
+    var taken = state.wallets.some(function (w) { return w.name.toLowerCase() === name.toLowerCase(); });
+    if (taken) { walSay('You already have a wallet with that name.', true); $('walName').focus(); return; }
+    var raw = $('walBal').value.trim();
+    var bal = 0;
+    if (raw) {
+      bal = parseAmount(raw);
+      if (!(bal >= 0)) { walSay('Enter the balance as a number, or leave it blank.', true); $('walBal').focus(); return; }
+    }
+    var id = newId();
+    state.wallets.push({ id: id, name: name });
+    if (bal > 0) {
+      state.tx.push({ id: newId(), date: todayStr(), type: 'balance', wallet: id, cat: 'Balance adjustment', amount: bal, note: 'Starting balance' });
+    }
+    save();
+    $('walName').value = '';
+    $('walBal').value = '';
+    $('walForm').hidden = true;
+    render();
+    $('wallet').value = id;
+    walSay(name + ' added.');
+  });
+  $('wallets').addEventListener('click', function (e) {
+    var b = e.target.closest('.rm');
+    if (!b) return;
+    var id = b.getAttribute('data-id');
+    if (confirmWal !== id) { confirmWal = id; renderWallets(); return; }
+    state.wallets = state.wallets.filter(function (w) { return w.id !== id; });
+    state.tx = state.tx.filter(function (t) { return walletOf(t) !== id; });
+    save();
+    render();
+    walSay('Wallet and its entries removed.');
+  });
+  $('wallets').addEventListener('change', function (e) {
+    var el = e.target;
+    if (!el.classList.contains('wn')) return;
+    var id = el.getAttribute('data-id');
+    var name = el.value.trim();
+    var dup = state.wallets.some(function (w) { return w.id !== id && w.name.toLowerCase() === name.toLowerCase(); });
+    if (!name || dup) {
+      renderWallets();
+      walSay(!name ? 'A wallet needs a name.' : 'You already have a wallet with that name.', true);
+      return;
+    }
+    state.wallets.forEach(function (w) { if (w.id === id) w.name = name; });
+    save();
+    render();
+    walSay('Renamed to ' + name + '.');
+  });
+
+  ['amt', 'walBal'].forEach(function (id) {
+    $(id).addEventListener('input', function (e) { if (!e.isComposing) liveFormat(e.target); });
+  });
+  $('budgets').addEventListener('input', function (e) {
+    if (e.target.classList.contains('lim') && !e.isComposing) liveFormat(e.target);
+  });
+
   $('currency').value = state.currency;
+  updateCurLabels();
   $('date').value = todayStr();
   fillCats();
   render();
